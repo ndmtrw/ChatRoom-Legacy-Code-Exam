@@ -97,13 +97,32 @@ namespace ChatRoom.Services
                 return MembershipResult.AlreadyMember;
             }
 
-            await this.dbContext.ChatRoomsUsers.AddAsync(new ChatRoomUser
+            ChatRoomUser membership = new ChatRoomUser
             {
                 ChatRoomId = chatRoomId,
                 ChatUserId = userId,
-            }, cancellationToken);
+            };
 
-            await this.dbContext.SaveChangesAsync(cancellationToken);
+            await this.dbContext.ChatRoomsUsers.AddAsync(membership, cancellationToken);
+
+            try
+            {
+                await this.dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                this.dbContext.Entry(membership).State = EntityState.Detached;
+
+                bool addedConcurrently = await this.dbContext.ChatRoomsUsers
+                    .AnyAsync(cu => cu.ChatRoomId == chatRoomId && cu.ChatUserId == userId, cancellationToken);
+
+                if (addedConcurrently)
+                {
+                    return MembershipResult.AlreadyMember;
+                }
+
+                throw;
+            }
 
             return MembershipResult.Success;
         }

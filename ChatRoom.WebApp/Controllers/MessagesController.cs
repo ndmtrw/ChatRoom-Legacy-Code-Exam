@@ -2,12 +2,12 @@ using System.Linq;
 using System.Threading.Tasks;
 
 using ChatRoom.Services.Contracts;
+using ChatRoom.Services.Models.ChatRoom;
 using ChatRoom.Services.Models.Message;
 using ChatRoom.WebApp.Claims;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace ChatRoom.WebApp.Controllers
 {
@@ -39,17 +39,27 @@ namespace ChatRoom.WebApp.Controllers
 
             if (!this.ModelState.IsValid)
             {
-                foreach (ModelError error in this.ModelState.Values.SelectMany(entry => entry.Errors))
-                {
-                    this.TempData["Error"] = error.ErrorMessage;
-                }
+                this.TempData["Error"] = string.Join(" ", this.ModelState.Values
+                    .SelectMany(entry => entry.Errors)
+                    .Select(error => error.ErrorMessage));
 
                 return this.RedirectToAction("Details", "ChatRoom", new { id = chatRoomId });
             }
 
-            await this.messageService.SaveMessageAsync(chatRoomId, currentUserId, model, this.HttpContext.RequestAborted);
+            ChatRoomOperationResult result = await this.messageService
+                .SaveMessageAsync(chatRoomId, currentUserId, model, this.HttpContext.RequestAborted);
 
-            return this.RedirectToAction("Details", "ChatRoom", new { id = chatRoomId });
+            switch (result)
+            {
+                case ChatRoomOperationResult.Success:
+                    return this.RedirectToAction("Details", "ChatRoom", new { id = chatRoomId });
+                case ChatRoomOperationResult.RoomNotFound:
+                    return this.NotFound();
+                case ChatRoomOperationResult.Forbidden:
+                    return this.Unauthorized();
+                default:
+                    return this.BadRequest();
+            }
         }
     }
 }

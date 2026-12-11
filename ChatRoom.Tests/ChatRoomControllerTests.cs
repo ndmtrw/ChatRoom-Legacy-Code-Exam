@@ -1,9 +1,11 @@
 using System.Linq;
 using System.Security.Claims;
+using System.Threading;
 using System.Threading.Tasks;
 
 using ChatRoom.Data;
 using ChatRoom.Services;
+using ChatRoom.Services.Contracts;
 using ChatRoom.Services.Models.ChatRoom;
 using ChatRoom.Services.Models.Message;
 using ChatRoom.WebApp.Controllers;
@@ -172,6 +174,51 @@ namespace ChatRoom.Tests
             {
                 Assert.That(result, Is.InstanceOf<UnauthorizedResult>());
                 Assert.That(messageCount, Is.Zero);
+            });
+        }
+
+        [Test]
+        public async Task Test_PagesReturnNotFound_WhenRoomDisappearsAfterAccessCheck()
+        {
+            Mock<IChatService> chatService = new Mock<IChatService>();
+            chatService.Setup(s => s.ExistsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            chatService.Setup(s => s.IsMemberAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            chatService.Setup(s => s.IsOwnerAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+            Mock<IUserService> userService = new Mock<IUserService>();
+
+            using ChatRoomController controller = new ChatRoomController(chatService.Object, userService.Object);
+            this.ConfigureController(controller, this.testDb.GuestUser);
+
+            IActionResult details = await controller.Details(5);
+            IActionResult edit = await controller.Edit(5);
+            IActionResult delete = await controller.Delete(5);
+            IActionResult addUser = await controller.AddUser(5);
+            IActionResult removeUser = await controller.RemoveUser(5);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(details, Is.InstanceOf<NotFoundResult>());
+                Assert.That(edit, Is.InstanceOf<NotFoundResult>());
+                Assert.That(delete, Is.InstanceOf<NotFoundResult>());
+                Assert.That(addUser, Is.InstanceOf<NotFoundResult>());
+                Assert.That(removeUser, Is.InstanceOf<NotFoundResult>());
+            });
+        }
+
+        [Test]
+        public async Task Test_DeletePost_ByNonOwner_ReturnsUnauthorizedAndKeepsRoom()
+        {
+            using ChatRoomController controller = this.CreateChatRoomController(this.testDb.GuestUserTwo);
+
+            IActionResult result = await controller.Delete(new ChatRoomModel { Id = this.testDb.LondonChatRoom.Id });
+
+            await using ApplicationDbContext verifyContext = this.testDb.CreateDbContext();
+            bool londonExists = await verifyContext.ChatRooms.AnyAsync(c => c.Id == this.testDb.LondonChatRoom.Id);
+            Assert.Multiple(() =>
+            {
+                Assert.That(result, Is.InstanceOf<UnauthorizedResult>());
+                Assert.That(londonExists, Is.True);
             });
         }
 

@@ -33,6 +33,8 @@ Server=(localdb)\mssqllocaldb;Database=ChatRoom;Trusted_Connection=True;Multiple
    development" workload): `sqllocaldb info` should list `MSSQLLocalDB`.
 2. Run the application. On startup it calls `EnsureCreatedAsync()`, which creates the
    `ChatRoom` database and seeds the demonstration data. No migrations need to be applied.
+   Because this runs at startup, the app exits with a `SqlException` straight away if SQL
+   Server is not reachable, instead of starting and failing on the first request.
 
 To use a different SQL Server instance, override the connection string without editing the
 committed file, for example with user secrets:
@@ -93,7 +95,8 @@ All five projects were moved from `net6.0` to `net10.0`.
 | Data | Microsoft.AspNetCore.Identity | 2.2.0 | **removed** (obsolete ASP.NET Core 2.2 package; its types now come from `Microsoft.Extensions.Identity.*` through Identity.EntityFrameworkCore) |
 | Data | Microsoft.AspNetCore.Identity.EntityFrameworkCore | 6.0.11 | 10.0.16 |
 | Data | Microsoft.EntityFrameworkCore | 6.0.11 | 10.0.16 |
-| Data | Microsoft.EntityFrameworkCore.SqlServer | 6.0.11 | 10.0.16 |
+| Data | Microsoft.EntityFrameworkCore.SqlServer | 6.0.11 | **removed** (Data never uses SQL Server; the provider belongs to WebApp) |
+| Services | Microsoft.EntityFrameworkCore.Relational | – | **added** 10.0.16 (services call the relational `AsSplitQuery()`; before, they compiled only through Data's unused SQL Server reference) |
 | Tests.Common | Microsoft.EntityFrameworkCore.InMemory | **7.0.0** (did not match EF Core 6) | 10.0.16 |
 | WebApp | Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore | 6.0.11 | 10.0.16 |
 | WebApp | Microsoft.AspNetCore.Identity.EntityFrameworkCore | 6.0.11 | 10.0.16 |
@@ -168,9 +171,11 @@ Notes on the versions:
 - Contracts and implementations:
   - `IChatService` – `ExistsAsync`, `IsMemberAsync`, `IsOwnerAsync`, `GetChatDetailsAsync`,
     `GetChatRoomAsync`, `GetChatRoomFormAsync`, `SaveChatRoomAsync`, `EditChatRoomAsync`,
-    `DeleteChatRoomAsync`
+    `DeleteChatRoomAsync` (edit and delete take the current user's id and return
+    `ChatRoomOperationResult`: Success, RoomNotFound or Forbidden)
   - `IHomeService` – `GetUserRoomsAsync`
-  - `IMessageService` – `SaveMessageAsync`
+  - `IMessageService` – `SaveMessageAsync` (checks that the room exists and that the author is a
+    member; returns `ChatRoomOperationResult`)
   - `IUserService` – `GetUsersToAddAsync`, `GetUsersToRemoveAsync`, `AddUserToRoomAsync`,
     `RemoveUserFromRoomAsync`
 - Services are registered as scoped in `Program.cs`. Controllers depend only on service
@@ -179,6 +184,14 @@ Notes on the versions:
   (`[Authorize]`, 404 for missing rooms, 401 for non-members or non-owners).
 - Service methods take a user id string, not `ClaimsPrincipal`, so the service layer does not
   depend on HTTP types. `ClaimsExtensions.Id()` stays in the web project.
+- Every write operation enforces its own rule **inside the service**: only the owner can edit or
+  delete a room or manage its members, and only members can post messages. The controllers still
+  check first (so a non-owner never sees an edit form), but the services do not trust their
+  callers.
+- Permission failures keep returning **401 Unauthorized**, as in the starter project, even though
+  403 Forbidden would be the more precise status for a signed-in user. The exam requires
+  preserving the existing authorization behavior, and the starter's `Error401` page depends on
+  that status code.
 
 **Legacy problems fixed during the extraction**
 
@@ -201,6 +214,8 @@ Notes on the versions:
 - An `AutoValidateAntiforgeryTokenAttribute` global filter was added. Every POST form already
   renders an antiforgery token, but no action validated it, so forged cross-site POSTs (delete
   room, add/remove member, post message) were possible.
+- When a message failed validation with several errors, only the last error was shown; they are
+  now all shown.
 
 ### 4. Room membership management
 
@@ -209,7 +224,11 @@ Notes on the versions:
 - **Add User (POST)** – `AddUserToRoomAsync` checks that the room exists, that the current user is
   its owner, that the selected user exists, and that the user is not already a member. Then it
   adds the membership. The composite primary key on `ChatRoomsUsers` also prevents duplicates at
-  the database level.
+  the database level. If two identical requests arrive at once (for example a double-click), the
+  losing request's insert fails on that key. The service catches the `DbUpdateException`, sees
+  that the membership now exists, and returns `AlreadyMember` instead of a 500 error. This was
+  checked against SQL Server by inserting the same membership from a second context just before
+  the save.
 - **Remove User (GET)** – new `RemoveUser.cshtml` view (reuses `_UserFormPartial`); lists the room's
   members except the owner.
 - **Remove User (POST)** – `RemoveUserFromRoomAsync` runs the same checks, refuses to remove the
@@ -239,15 +258,18 @@ so a test cannot pass because of entities still tracked in memory.
 
 | Class | What it covers |
 |---|---|
-| `ChatServiceTests` | details (room info, current user, ordered messages with authors, members; missing room → null), create (room + owner membership saved), delete (room, memberships and messages removed, other room untouched; missing room → false), edit (name changed, owner kept, other room untouched; missing room → false), room/form models, exists / member / owner checks |
+| `ChatServiceTests` | details (room info, current user, ordered messages with authors, members; missing room → null), create (room + owner membership saved), delete (room, memberships and messages removed, other room untouched; missing room → RoomNotFound; non-owner → Forbidden, room kept), edit (name changed, owner kept, other room untouched; missing room → RoomNotFound; non-owner → Forbidden, name kept), room/form models, exists / member / owner checks |
 | `HomeServiceTests` | a user's rooms with owner names; only rooms where the user is a member; unknown user → empty |
-| `MessageServiceTests` | message saved with the correct content, room and author |
+| `MessageServiceTests` | message saved with the correct content, room and author; non-member → Forbidden and nothing saved; missing room → RoomNotFound |
 | `UserServiceTests` | candidates to add (non-members only); candidates to remove (members except owner); successful add and remove (persisted, candidate lists updated); duplicate add; removing a non-member; removing the owner; non-owner add/remove; missing room; missing, null or empty user id. Failed operations leave membership data unchanged. |
-| `ChatRoomControllerTests` | server-side authorization through the real controllers: a non-owner gets 401 for AddUser/RemoveUser GET and POST and membership is unchanged; missing room → 404; owner add/remove redirects to Details; duplicate add redirects back with the membership error; a non-member cannot post a message |
+| `ChatRoomControllerTests` | server-side authorization through the real controllers: a non-owner gets 401 for AddUser/RemoveUser GET and POST and for Delete POST, and nothing changes; missing room → 404; owner add/remove redirects to Details; duplicate add redirects back with the membership error; a non-member cannot post a message; and, with a mocked `IChatService`, every GET page returns 404 instead of crashing when the room disappears after the access check |
+| `ApplicationDbContextTests` | seeded and unseeded contexts in one process get separate EF models; the seed data is identical on every build |
 
-**41 tests, all passing.** To check that the tests really detect bugs, they were run against
-deliberately broken services. Removing the owner check made 4 tests fail, and removing the
-delete `Include`s made the delete test fail.
+**49 tests, all passing.** To check that the tests really detect bugs, they were run against
+deliberately broken code:
+- removing the membership owner check made 4 tests fail;
+- removing the delete `Include`s made the delete test fail;
+- removing the seed-aware model cache key made the model test fail.
 
 ### 6. Manual verification
 
@@ -269,6 +291,29 @@ The app was run with `dotnet run --project ChatRoom.WebApp` on a fresh LocalDB d
   non-member viewing or posting in a room → 401.
 
 The server log showed no warnings or errors.
+
+### 7. Code review fixes
+
+A full code review after the first version found the problems below. All were fixed, and each
+fix has a test or a check.
+
+- **Room deleted between the access check and the page load.** The GET pages (Details, Edit,
+  Delete, Add User, Remove User) check that the room exists, then load it in a second query. If
+  the room was deleted in between, the view dereferenced a null model and returned a 500 error.
+  Each action now null-checks the loaded model and returns 404.
+- **Concurrent duplicate add** returned a 500 error; it now returns `AlreadyMember` (see
+  section 4).
+- **Authorization only in controllers** for room edit/delete and message posting. Those rules
+  now also live in the services (see section 3).
+- **EF model cache ignored `seedDb`.** EF Core builds the model once per context type, so the
+  first context created in a process decided whether seed data existed for every later one,
+  seeded or not. `SeedAwareModelCacheKeyFactory` adds the flag to the cache key.
+- **Non-deterministic seed.** The seed users got a random Id, ConcurrencyStamp and SecurityStamp
+  and a freshly salted password hash on every model build. Every `dotnet ef migrations add` would
+  see changed seed data, and EF Core 9+ makes `Migrate()` throw `PendingModelChangesWarning`. The
+  seed now uses fixed Ids, stamps and precomputed `PasswordHasher` hashes for the same
+  demonstration passwords.
+- **Package dependencies cleaned up** (see the package table in section 1).
 
 ## Repository hygiene
 

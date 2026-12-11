@@ -21,8 +21,8 @@ namespace ChatRoom.Services.Contracts
 
         Task<int> SaveChatRoomAsync(ChatRoomFormModel model, string ownerId, CancellationToken cancellationToken = default);
 
-        Task<bool> EditChatRoomAsync(int chatRoomId, ChatRoomFormModel model, CancellationToken cancellationToken = default);
+        Task<ChatRoomOperationResult> EditChatRoomAsync(int chatRoomId, ChatRoomFormModel model, string currentUserId, CancellationToken cancellationToken = default);
 
-        Task<bool> DeleteChatRoomAsync(int chatRoomId, CancellationToken cancellationToken = default);
+        Task<ChatRoomOperationResult> DeleteChatRoomAsync(int chatRoomId, string currentUserId, CancellationToken cancellationToken = default);
     }
 }

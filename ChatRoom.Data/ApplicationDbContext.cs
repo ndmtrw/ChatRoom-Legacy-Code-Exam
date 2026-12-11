@@ -1,23 +1,30 @@
 ﻿using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace ChatRoom.Data
 {
     public class ApplicationDbContext : IdentityDbContext<ChatUser>
     {
-        private readonly bool seedDb;
-
         public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options, bool seedDb = true)
             : base(options)
         {
-            this.seedDb = seedDb;
+            this.SeedDb = seedDb;
         }
+
+        public bool SeedDb { get; }
 
         public DbSet<ChatRoom> ChatRooms { get; set; }
 
         public DbSet<Message> Messages { get; set; }
 
         public DbSet<ChatRoomUser> ChatRoomsUsers { get; set; }
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        {
+            base.OnConfiguring(optionsBuilder);
+            optionsBuilder.ReplaceService<IModelCacheKeyFactory, SeedAwareModelCacheKeyFactory>();
+        }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
@@ -38,7 +45,7 @@ namespace ChatRoom.Data
                 .HasForeignKey(t => t.ChatRoomId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-            if (seedDb)
+            if (this.SeedDb)
             {
                 ChatRoomSeed.SeedDatabase(builder);
             }

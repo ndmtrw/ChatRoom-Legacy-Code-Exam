@@ -109,25 +109,26 @@ namespace ChatRoom.Services
             return room.Id;
         }
 
-        public async Task<bool> EditChatRoomAsync(int chatRoomId, ChatRoomFormModel model, CancellationToken cancellationToken = default)
+        public async Task<ChatRoomOperationResult> EditChatRoomAsync(int chatRoomId, ChatRoomFormModel model, string currentUserId, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(model);
 
             Data.ChatRoom room = await this.dbContext.ChatRooms
                 .FirstOrDefaultAsync(c => c.Id == chatRoomId, cancellationToken);
 
-            if (room == null)
+            ChatRoomOperationResult access = CheckOwnership(room, currentUserId);
+            if (access != ChatRoomOperationResult.Success)
             {
-                return false;
+                return access;
             }
 
             room.Name = model.Name;
             await this.dbContext.SaveChangesAsync(cancellationToken);
 
-            return true;
+            return ChatRoomOperationResult.Success;
         }
 
-        public async Task<bool> DeleteChatRoomAsync(int chatRoomId, CancellationToken cancellationToken = default)
+        public async Task<ChatRoomOperationResult> DeleteChatRoomAsync(int chatRoomId, string currentUserId, CancellationToken cancellationToken = default)
         {
             Data.ChatRoom room = await this.dbContext.ChatRooms
                 .Include(c => c.Members)
@@ -135,15 +136,31 @@ namespace ChatRoom.Services
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(c => c.Id == chatRoomId, cancellationToken);
 
-            if (room == null)
+            ChatRoomOperationResult access = CheckOwnership(room, currentUserId);
+            if (access != ChatRoomOperationResult.Success)
             {
-                return false;
+                return access;
             }
 
             this.dbContext.ChatRooms.Remove(room);
             await this.dbContext.SaveChangesAsync(cancellationToken);
 
-            return true;
+            return ChatRoomOperationResult.Success;
+        }
+
+        private static ChatRoomOperationResult CheckOwnership(Data.ChatRoom room, string currentUserId)
+        {
+            if (room == null)
+            {
+                return ChatRoomOperationResult.RoomNotFound;
+            }
+
+            if (string.IsNullOrEmpty(currentUserId) || room.OwnerId != currentUserId)
+            {
+                return ChatRoomOperationResult.Forbidden;
+            }
+
+            return ChatRoomOperationResult.Success;
         }
     }
 }

@@ -40,6 +40,11 @@ namespace ChatRoom.WebApp.Controllers
             ChatRoomViewModel model = await this.chatService
                 .GetChatDetailsAsync(id, currentUserId, this.HttpContext.RequestAborted);
 
+            if (model == null)
+            {
+                return this.NotFound();
+            }
+
             return this.View(model);
         }
 
@@ -75,21 +80,21 @@ namespace ChatRoom.WebApp.Controllers
 
             ChatRoomModel model = await this.chatService.GetChatRoomAsync(id, this.HttpContext.RequestAborted);
 
+            if (model == null)
+            {
+                return this.NotFound();
+            }
+
             return this.View(model);
         }
 
         [HttpPost]
         public async Task<IActionResult> Delete(ChatRoomModel model)
         {
-            IActionResult ownerCheck = await this.CheckOwnerAsync(model.Id);
-            if (ownerCheck != null)
-            {
-                return ownerCheck;
-            }
+            ChatRoomOperationResult result = await this.chatService
+                .DeleteChatRoomAsync(model.Id, this.User.Id(), this.HttpContext.RequestAborted);
 
-            await this.chatService.DeleteChatRoomAsync(model.Id, this.HttpContext.RequestAborted);
-
-            return this.RedirectToAction("Index", "Home");
+            return this.OperationResultToAction(result);
         }
 
         [HttpGet]
@@ -102,6 +107,11 @@ namespace ChatRoom.WebApp.Controllers
             }
 
             ChatRoomFormModel model = await this.chatService.GetChatRoomFormAsync(id, this.HttpContext.RequestAborted);
+
+            if (model == null)
+            {
+                return this.NotFound();
+            }
 
             return this.View(model);
         }
@@ -120,9 +130,10 @@ namespace ChatRoom.WebApp.Controllers
                 return this.View(model);
             }
 
-            await this.chatService.EditChatRoomAsync(id, model, this.HttpContext.RequestAborted);
+            ChatRoomOperationResult result = await this.chatService
+                .EditChatRoomAsync(id, model, this.User.Id(), this.HttpContext.RequestAborted);
 
-            return this.RedirectToAction("Index", "Home");
+            return this.OperationResultToAction(result);
         }
 
         [HttpGet]
@@ -135,6 +146,11 @@ namespace ChatRoom.WebApp.Controllers
             }
 
             UserFormModel model = await this.userService.GetUsersToAddAsync(chatRoomId, this.HttpContext.RequestAborted);
+
+            if (model == null)
+            {
+                return this.NotFound();
+            }
 
             return this.View(model);
         }
@@ -158,6 +174,11 @@ namespace ChatRoom.WebApp.Controllers
             }
 
             UserFormModel model = await this.userService.GetUsersToRemoveAsync(chatRoomId, this.HttpContext.RequestAborted);
+
+            if (model == null)
+            {
+                return this.NotFound();
+            }
 
             return this.View(model);
         }
@@ -184,6 +205,21 @@ namespace ChatRoom.WebApp.Controllers
             }
 
             return null;
+        }
+
+        private IActionResult OperationResultToAction(ChatRoomOperationResult result)
+        {
+            switch (result)
+            {
+                case ChatRoomOperationResult.Success:
+                    return this.RedirectToAction("Index", "Home");
+                case ChatRoomOperationResult.RoomNotFound:
+                    return this.NotFound();
+                case ChatRoomOperationResult.Forbidden:
+                    return this.Unauthorized();
+                default:
+                    return this.BadRequest();
+            }
         }
 
         private IActionResult MembershipResultToAction(MembershipResult result, int chatRoomId, string formAction)

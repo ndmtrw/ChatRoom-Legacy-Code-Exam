@@ -92,7 +92,7 @@ namespace ChatRoom.Tests
             await this.dbContext.SaveChangesAsync();
             this.dbContext.ChangeTracker.Clear();
 
-            bool deleted = await this.chatService.DeleteChatRoomAsync(londonId);
+            ChatRoomOperationResult deleted = await this.chatService.DeleteChatRoomAsync(londonId, this.testDb.GuestUser.Id);
 
             await using ApplicationDbContext verifyContext = this.testDb.CreateDbContext();
             bool londonExists = await verifyContext.ChatRooms.AnyAsync(c => c.Id == londonId);
@@ -104,7 +104,7 @@ namespace ChatRoom.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(deleted, Is.True);
+                Assert.That(deleted, Is.EqualTo(ChatRoomOperationResult.Success));
                 Assert.That(londonExists, Is.False);
                 Assert.That(londonHasMembers, Is.False);
                 Assert.That(londonHasMessages, Is.False);
@@ -115,16 +115,16 @@ namespace ChatRoom.Tests
         }
 
         [Test]
-        public async Task Test_DeleteChatRoom_ReturnsFalseForMissingRoom()
+        public async Task Test_DeleteChatRoom_ReturnsRoomNotFoundForMissingRoom()
         {
-            bool deleted = await this.chatService.DeleteChatRoomAsync(999);
+            ChatRoomOperationResult deleted = await this.chatService.DeleteChatRoomAsync(999, this.testDb.GuestUser.Id);
 
             await using ApplicationDbContext verifyContext = this.testDb.CreateDbContext();
             int roomCount = await verifyContext.ChatRooms.CountAsync();
 
             Assert.Multiple(() =>
             {
-                Assert.That(deleted, Is.False);
+                Assert.That(deleted, Is.EqualTo(ChatRoomOperationResult.RoomNotFound));
                 Assert.That(roomCount, Is.EqualTo(2));
             });
         }
@@ -135,14 +135,14 @@ namespace ChatRoom.Tests
             int londonId = this.testDb.LondonChatRoom.Id;
             ChatRoomFormModel model = new ChatRoomFormModel { Name = "Our Journey to Paris" };
 
-            bool edited = await this.chatService.EditChatRoomAsync(londonId, model);
+            ChatRoomOperationResult edited = await this.chatService.EditChatRoomAsync(londonId, model, this.testDb.GuestUser.Id);
 
             await using ApplicationDbContext verifyContext = this.testDb.CreateDbContext();
             Data.ChatRoom room = await verifyContext.ChatRooms.SingleAsync(c => c.Id == londonId);
             Data.ChatRoom otherRoom = await verifyContext.ChatRooms.SingleAsync(c => c.Id == this.testDb.UniChatRoom.Id);
             Assert.Multiple(() =>
             {
-                Assert.That(edited, Is.True);
+                Assert.That(edited, Is.EqualTo(ChatRoomOperationResult.Success));
                 Assert.That(room.Name, Is.EqualTo("Our Journey to Paris"));
                 Assert.That(room.OwnerId, Is.EqualTo(this.testDb.GuestUser.Id));
                 Assert.That(otherRoom.Name, Is.EqualTo(this.testDb.UniChatRoom.Name));
@@ -150,17 +150,54 @@ namespace ChatRoom.Tests
         }
 
         [Test]
-        public async Task Test_EditChatRoom_ReturnsFalseForMissingRoom()
+        public async Task Test_EditChatRoom_ReturnsRoomNotFoundForMissingRoom()
         {
-            bool edited = await this.chatService.EditChatRoomAsync(999, new ChatRoomFormModel { Name = "Nothing" });
+            ChatRoomOperationResult edited = await this.chatService.EditChatRoomAsync(999, new ChatRoomFormModel { Name = "Nothing" }, this.testDb.GuestUser.Id);
 
             await using ApplicationDbContext verifyContext = this.testDb.CreateDbContext();
             bool roomWithNewNameExists = await verifyContext.ChatRooms.AnyAsync(c => c.Name == "Nothing");
 
             Assert.Multiple(() =>
             {
-                Assert.That(edited, Is.False);
+                Assert.That(edited, Is.EqualTo(ChatRoomOperationResult.RoomNotFound));
                 Assert.That(roomWithNewNameExists, Is.False);
+            });
+        }
+
+        [Test]
+        public async Task Test_EditChatRoom_RejectsNonOwner()
+        {
+            int londonId = this.testDb.LondonChatRoom.Id;
+
+            ChatRoomOperationResult edited = await this.chatService
+                .EditChatRoomAsync(londonId, new ChatRoomFormModel { Name = "Hijacked" }, this.testDb.GuestUserTwo.Id);
+
+            await using ApplicationDbContext verifyContext = this.testDb.CreateDbContext();
+            string name = await verifyContext.ChatRooms.Where(c => c.Id == londonId).Select(c => c.Name).SingleAsync();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(edited, Is.EqualTo(ChatRoomOperationResult.Forbidden));
+                Assert.That(name, Is.EqualTo(this.testDb.LondonChatRoom.Name));
+            });
+        }
+
+        [Test]
+        public async Task Test_DeleteChatRoom_RejectsNonOwner()
+        {
+            int londonId = this.testDb.LondonChatRoom.Id;
+
+            ChatRoomOperationResult deleted = await this.chatService.DeleteChatRoomAsync(londonId, this.testDb.GuestUserTwo.Id);
+
+            await using ApplicationDbContext verifyContext = this.testDb.CreateDbContext();
+            bool londonExists = await verifyContext.ChatRooms.AnyAsync(c => c.Id == londonId);
+            int londonMemberCount = await verifyContext.ChatRoomsUsers.CountAsync(cu => cu.ChatRoomId == londonId);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(deleted, Is.EqualTo(ChatRoomOperationResult.Forbidden));
+                Assert.That(londonExists, Is.True);
+                Assert.That(londonMemberCount, Is.EqualTo(2));
             });
         }
 
