@@ -7,8 +7,8 @@ service layer is covered by automated tests.
 
 | | |
 |---|---|
-| **Student** | {{STUDENT_NAME}} |
-| **Class** | {{STUDENT_CLASS}} |
+| **Student** | Atanas Dimitrov |
+| **Class** | 12В |
 | **Starter repository** | https://github.com/Nik-Sun/ChatRoom-Legacy-Code-Exam |
 
 ## Requirements
