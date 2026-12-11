@@ -1,8 +1,13 @@
-﻿@model UserFormModel
+@using ChatRoom.WebApp.Controllers
+@model UserFormModel
 
 <h3 class="mb-3" style="text-align: center">@this.ViewData["Title"]: @this.Model.RoomName</h3>
 <div class="row" style="justify-content: center">
 	<div class="col-md-5">
+		@if (this.TempData.ContainsKey(ChatRoomController.MembershipErrorKey))
+		{
+			<div class="alert alert-danger">@this.TempData[ChatRoomController.MembershipErrorKey]</div>
+		}
 		<table class="table table-striped table-hover">
 			<thead>
 				<tr>
@@ -18,7 +23,7 @@
 						</td>
 					</tr>
 				}
-				@foreach (ChatUser user in this.Model.Users)
+				@foreach (UserModel user in this.Model.Users)
 				{
 					<tr>
 						<td>
@@ -31,5 +36,6 @@
 				}
 			</tbody>
 		</table>
+		<a class="btn btn-secondary" asp-action="Details" asp-route-id="@this.Model.Id">Back to room</a>
 	</div>
 </div>

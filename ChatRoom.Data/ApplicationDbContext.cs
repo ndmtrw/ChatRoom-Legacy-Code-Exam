@@ -5,13 +5,12 @@ namespace ChatRoom.Data
 {
     public class ApplicationDbContext : IdentityDbContext<ChatUser>
     {
-        private bool seedDb = true;
+        private readonly bool seedDb;
 
         public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options, bool seedDb = true)
             : base(options)
         {
             this.seedDb = seedDb;
-            this.Database.EnsureCreated();
         }
 
         public DbSet<ChatRoom> ChatRooms { get; set; }

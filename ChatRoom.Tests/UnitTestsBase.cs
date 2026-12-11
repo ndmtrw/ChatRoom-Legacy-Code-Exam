@@ -13,10 +13,14 @@ namespace ChatRoom.Tests
         [SetUp]
         public void SetUpBase()
         {
-            // Instantiate the testing db with a db context
             this.testDb = new TestDb();
-            this.dbContext = testDb.CreateDbContext();
+            this.dbContext = this.testDb.CreateDbContext();
+        }
+
+        [TearDown]
+        public void TearDownBase()
+        {
+            this.dbContext.Dispose();
         }
     }
 }
-
